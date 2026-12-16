@@ -2,6 +2,7 @@ mod annotate;
 mod fail;
 mod instance;
 mod mcp;
+mod runner;
 mod select;
 mod snapshot;
 mod target;
@@ -72,6 +73,8 @@ enum Cmd {
     },
     /// Run a command with the instance's environment, such as `exec -- hc ls`.
     Exec {
+        #[arg(long, help = "Run on the SSH runner with its private HC_SESSION")]
+        runner: bool,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
         command: Vec<String>,
     },
@@ -270,6 +273,8 @@ struct SpawnArgs {
     /// Copy this mod folder into the instance's mods.
     #[arg(long = "mod")]
     mods: Vec<PathBuf>,
+    #[arg(long, value_name = "HOST", help = "Connect an SSH runner with a private hc session; stop and TTL clean up its terminals and core")]
+    runner: Option<String>,
     #[arg(long, default_value = "1400x900", value_parser = parse_size)]
     size: (u32, u32),
     /// Tear down after this long without a command: 90s, 30m, 2h, or 0 for never.
@@ -619,7 +624,7 @@ fn run(cli: Cli) -> Result<()> {
                     return Err(fail("usage", "the live window is never stopped"));
                 }
                 Instance::load(name)?;
-                instance::stop(name, Duration::from_secs(20));
+                instance::stop(name, Duration::from_secs(20))?;
             }
             out.done(json!({"stopped": names}), format!("stopped {}", names.join(", ")));
             Ok(())
@@ -641,9 +646,15 @@ fn run(cli: Cli) -> Result<()> {
             );
             Ok(())
         }
-        Cmd::Exec { command } => {
+        Cmd::Exec { runner, command } => {
             let target = Target::resolve(&cli.on)?;
-            let status = target.command(&command[0]).args(&command[1..]).status()?;
+            let status = if *runner {
+                let runner = target.instance.as_ref().and_then(|i| i.runner.as_ref())
+                    .context("exec --runner needs a hidden instance spawned with --runner HOST")?;
+                runner.exec(target.command("hc"))?.args(command).status()?
+            } else {
+                target.command(&command[0]).args(&command[1..]).status()?
+            };
             std::process::exit(status.code().unwrap_or(1));
         }
         Cmd::Logs { lines, follow } => {
@@ -1120,6 +1131,7 @@ fn instance_summary(instance: &Instance) -> Value {
         "home": instance.home(),
         "log": instance.log_path(),
         "generation": instance.generation,
+        "runner": instance.runner,
         "expires_in": instance.expires_at().map(|at| at.saturating_sub(instance::now())),
     })
 }
@@ -1145,6 +1157,7 @@ fn spawn(out: &Out, cli: &Cli, args: &SpawnArgs) -> Result<()> {
         name,
         bin,
         fresh: args.fresh,
+        runner: args.runner.clone(),
         mods: args.mods.iter().map(|m| absolute(m)).collect(),
         width: args.size.0,
         height: args.size.1,
@@ -1162,13 +1175,15 @@ fn spawn(out: &Out, cli: &Cli, args: &SpawnArgs) -> Result<()> {
             "bin": instance.bin,
             "window": {"width": window.width, "height": window.height, "scale": window.scale},
             "ttl_secs": instance.ttl_secs,
+            "runner": instance.runner,
         }),
         format!(
-            "spawned {} on {} ({}x{}); drive it with --on {} or HERDR_CTRL_ON={}",
+            "spawned {} on {} ({}x{}){}; drive it with --on {} or HERDR_CTRL_ON={}",
             instance.name,
             instance.display.as_deref().unwrap_or("a concealed window"),
             window.width,
             window.height,
+            instance.runner.as_ref().map(|r| format!("; runner {} (HC_SESSION={})", r.host, r.session)).unwrap_or_default(),
             instance.name,
             instance.name
         ),

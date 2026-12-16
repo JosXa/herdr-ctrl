@@ -3,11 +3,13 @@
 //! tears everything down when the lease runs out.
 
 use crate::fail::{Fail, fail};
+use crate::runner::Runner;
 use crate::target::{Ctrl, home_dir, live_home};
 use anyhow::{Context, Result};
 use herdr_ctrl_protocol::SOCKET_NAME;
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -44,6 +46,8 @@ pub struct Instance {
     #[serde(default)]
     pub generation: u32,
     pub env: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner: Option<Runner>,
     #[serde(default)]
     pub error: Option<String>,
 }
@@ -52,6 +56,7 @@ pub struct SpawnOptions {
     pub name: Option<String>,
     pub bin: PathBuf,
     pub fresh: bool,
+    pub runner: Option<String>,
     pub mods: Vec<PathBuf>,
     pub width: u32,
     pub height: u32,
@@ -145,8 +150,8 @@ impl Instance {
         alive(self.supervisor_pid)
     }
 
-    fn command(&self) -> Command {
-        let mut command = Command::new(&self.bin);
+    pub fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
+        let mut command = Command::new(program);
         clean_env(&mut command);
         command.envs(self.env.iter().map(|(k, v)| (k, v)));
         command
@@ -154,7 +159,7 @@ impl Instance {
 
     pub fn launch_app(&mut self) -> Result<()> {
         let log = fs::OpenOptions::new().create(true).append(true).open(self.log_path())?;
-        let mut command = self.command();
+        let mut command = self.command(&self.bin);
         command
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
@@ -179,10 +184,7 @@ impl Instance {
     }
 
     pub fn stop_core(&self) {
-        let mut command = Command::new("hc");
-        clean_env(&mut command);
-        command.envs(self.env.iter().map(|(k, v)| (k, v)));
-        let _ = command
+        let _ = self.command("hc")
             .args(["server", "stop"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -243,9 +245,14 @@ fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 32 && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-const CORE_SESSION: &str = "ctrl";
 const LONGEST_SOCKET: &str = "state/herdr-core/ctrl/ctrl.holder.00000000.sock";
 const SOCKET_PATH_MAX: usize = 103;
+
+pub fn private_session() -> Result<String> {
+    let mut bytes = [0; 8];
+    fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(format!("ctrl-{:016x}", u64::from_ne_bytes(bytes)))
+}
 
 fn fits_socket_paths(name: &str) -> bool {
     instances_dir().join(name).join(LONGEST_SOCKET).as_os_str().len() <= SOCKET_PATH_MAX
@@ -273,6 +280,11 @@ fn pick_name(wanted: Option<String>) -> Result<String> {
 }
 
 pub fn spawn(options: SpawnOptions) -> Result<(Instance, Ctrl)> {
+    let runner = options.runner.map(Runner::new).transpose()?;
+    if runner.is_some() && options.env.iter().any(|(k, _)| k == "HC_SESSION" || k == "XDG_STATE_HOME") {
+        return Err(fail("usage", "--runner requires the instance's own HC_SESSION and XDG_STATE_HOME"));
+    }
+    let local_session = if cfg!(target_os = "linux") { private_session()? } else { "ctrl".into() };
     gc();
     let xvfb = if cfg!(target_os = "macos") { None } else { Some(xvfb_path()?) };
     let name = pick_name(options.name)?;
@@ -308,7 +320,7 @@ pub fn spawn(options: SpawnOptions) -> Result<(Instance, Ctrl)> {
     let mut env = vec![
         ("HERDR_APP_HOME".into(), home.display().to_string()),
         ("XDG_STATE_HOME".into(), dir.join("state").display().to_string()),
-        ("HC_SESSION".into(), CORE_SESSION.into()),
+        ("HC_SESSION".into(), local_session),
         ("HERDR_APP_ID".into(), format!("herdr-ctrl-{name}")),
         ("HERDR_APP_NO_SOUND".into(), "1".into()),
         ("HERDR_CTRL_ON".into(), name.clone()),
@@ -337,6 +349,7 @@ pub fn spawn(options: SpawnOptions) -> Result<(Instance, Ctrl)> {
         app_pid: None,
         generation: 0,
         env,
+        runner,
         error: None,
     };
     instance.save()?;
@@ -360,7 +373,9 @@ pub fn spawn(options: SpawnOptions) -> Result<(Instance, Ctrl)> {
     }
     supervisor.spawn().context("could not start the supervisor")?;
 
-    let ctrl = instance.wait_ready(Duration::from_secs(90)).inspect_err(|_| stop(&name, Duration::from_secs(15)))?;
+    let ctrl = instance.wait_ready(Duration::from_secs(90)).inspect_err(|_| {
+        let _ = stop(&name, Duration::from_secs(15));
+    })?;
     Ok((Instance::load(&name)?, ctrl))
 }
 
@@ -395,7 +410,7 @@ pub fn supervise(name: &str) -> Result<()> {
         instance.error = Some(format!("{error:#}"));
         instance.save()?;
         std::thread::sleep(Duration::from_secs(2));
-        teardown(&mut instance);
+        teardown(&mut instance)?;
         return result;
     }
     loop {
@@ -419,11 +434,17 @@ pub fn supervise(name: &str) -> Result<()> {
             break;
         }
     }
-    teardown(&mut instance);
-    Ok(())
+    teardown(&mut instance)
 }
 
 fn start(instance: &mut Instance) -> Result<()> {
+    if let Some(mut runner) = instance.runner.take() {
+        runner.add(instance.command("hc"))?;
+        let connected = runner.wait_ready(instance.command("hc"));
+        instance.runner = Some(runner);
+        connected?;
+        instance.renew()?;
+    }
     if cfg!(target_os = "macos") {
         instance.launch_app()?;
         instance.state = "running".into();
@@ -489,11 +510,23 @@ fn terminate(pid: u32) {
     }
 }
 
-fn teardown(instance: &mut Instance) {
+fn teardown(instance: &mut Instance) -> Result<()> {
     instance.stop_app();
+    if let Some(name) = instance.runner.as_ref().and_then(|r| r.name.as_ref()) {
+        let _ = instance.command("hc").args(["machine", "rm", name]).output();
+    }
     instance.stop_core();
     if let Some(pid) = instance.xvfb_pid.take() {
         terminate(pid);
+    }
+    if let Some(runner) = &instance.runner
+        && let Err(error) = runner.stop()
+    {
+        instance.state = "cleanup_failed".into();
+        instance.error = Some(format!("runner cleanup failed: {error:#}"));
+        instance.supervisor_pid = None;
+        instance.save()?;
+        return Err(error);
     }
     let _ = fs::remove_dir_all(&instance.dir);
     for kind in ["refs", "scratch"] {
@@ -507,28 +540,35 @@ fn teardown(instance: &mut Instance) {
             }
         }
     }
+    Ok(())
 }
 
 /// Asks the supervisor to tear the instance down and waits until it has.
-pub fn stop(name: &str, timeout: Duration) {
+pub fn stop(name: &str, timeout: Duration) -> Result<()> {
     let Ok(mut instance) = Instance::load(name) else {
-        return;
+        return Ok(());
     };
     if !instance.supervised() {
-        teardown(&mut instance);
-        return;
+        return teardown(&mut instance);
     }
-    let _ = fs::write(instance.dir.join("stop"), "");
+    fs::write(instance.dir.join("stop"), "")?;
     let start = Instant::now();
     while instance.dir.exists() && start.elapsed() < timeout {
         std::thread::sleep(Duration::from_millis(100));
+        if instance.runner.is_some()
+            && let Ok(fresh) = Instance::load(name)
+            && fresh.state == "cleanup_failed"
+        {
+            return Err(fail("failed", fresh.error.unwrap_or_default()));
+        }
     }
     if instance.dir.exists() {
         if let Some(pid) = instance.supervisor_pid {
             terminate(pid);
         }
-        teardown(&mut instance);
+        teardown(&mut instance)?;
     }
+    Ok(())
 }
 
 /// Removes instances whose supervisor is gone, such as after a crash or a reboot.
@@ -536,8 +576,8 @@ pub fn gc() -> Vec<String> {
     let mut removed = Vec::new();
     for mut instance in list() {
         let stale_start = instance.supervisor_pid.is_none() && now().saturating_sub(instance.created) > 120;
-        if (instance.supervisor_pid.is_some() && !instance.supervised()) || stale_start {
-            teardown(&mut instance);
+        let orphaned = instance.supervisor_pid.is_some() && !instance.supervised();
+        if (orphaned || stale_start || instance.state == "cleanup_failed") && teardown(&mut instance).is_ok() {
             removed.push(instance.name);
         }
     }

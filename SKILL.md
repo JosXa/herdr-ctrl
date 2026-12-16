@@ -1,12 +1,13 @@
 # herdr-ctrl
 
-Drive Herdr the way Playwright drives a browser: read the element tree, act on elements by ref or selector, and let the app dispatch the input in-process. Nothing touches the real pointer, keyboard or focus, and the window may be hidden or covered.
+Drive Herdr by element ref or selector without moving the real pointer, typing on the keyboard or taking focus.
 
 It needs a Herdr built with the ctrl server: the JosXa/herdr-app fork, or any checkout with the `herdr-ctrl-app` crate and `patches/gpui-pre-0.3.8-driver.patch`. Without it, commands fail with `no_ctrl`.
 
 ## Pick the target
 
-- **Hidden instance** for anything that mutates: a rebuilt binary, a mod under development, restarts, fixtures, or a test you would otherwise do in a new window. `herdr-ctrl spawn` gives it its own home, state and core, on a private Xvfb display on Linux or as an invisible, never-focused app on macOS, and copies the live config unless you pass `--fresh`.
+- **Hidden instance** for changes and tests. `herdr-ctrl spawn` gives it a private home, state and core on Xvfb (Linux) or in an invisible app (macOS). Use `--fresh` to skip copying the live config.
+- **Runner tests**: `spawn --runner HOST` connects an SSH host with a private session. Use `exec --runner -- hc ls` to run there with `HC_SESSION` set. `stop` and lease expiry kill and remove its terminals, then stop its core.
 - **Live window** (`--on live`, the default) for observing the user's Herdr: `snapshot`, `find`, `get`, `screenshot`, `status`, `ls`. Input there is refused unless the current space is your scratch space (`scratch open`) or you pass `--allow-live`. A scratch space is visible to the user, so close it when done.
 
 Every hidden instance has a lease (`--ttl`, default 30m) that each command renews; when it runs out, its supervisor tears the window, core and display down. Stop instances you are done with.
@@ -18,7 +19,7 @@ herdr-ctrl snapshot -i
 herdr-ctrl stop h1
 ```
 
-`spawn` prints the instance name. `restart` relaunches its window on the rebuilt binary; it restarts the core too unless you pass `--keep-core`. On the live window (`--on live`, the default) `restart` runs Herdr's `app.restart`, waits for the old window to quit and a new one to answer, and always keeps the core and its terminals; it needs a fork build with `app.restart` (personal-v0.1.13.37 or later). `exec -- hc ls` runs a command with the instance's environment. `opened` lists URLs and files the app tried to open; the instance never opens them.
+`spawn` prints the instance name. `restart` picks up a rebuilt binary and restarts the local core unless you pass `--keep-core`. Live `restart` uses `app.restart` (personal-v0.1.13.37 or later), keeps the core and waits for the new window. `exec -- hc ls` uses the local instance environment. `opened` lists URLs and files the hidden app intercepted.
 
 ## The loop
 

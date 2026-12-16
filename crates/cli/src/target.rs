@@ -43,12 +43,10 @@ impl Target {
     }
 
     pub fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
-        let mut command = Command::new(program);
-        if let Some(instance) = &self.instance {
-            instance::clean_env(&mut command);
-            command.envs(instance.env.iter().map(|(k, v)| (k, v)));
+        match &self.instance {
+            Some(instance) => instance.command(program),
+            None => Command::new(program),
         }
-        command
     }
 
     pub fn bin(&self) -> Result<PathBuf> {
