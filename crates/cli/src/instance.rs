@@ -56,6 +56,7 @@ pub struct SpawnOptions {
     pub name: Option<String>,
     pub bin: PathBuf,
     pub fresh: bool,
+    pub fixtures: bool,
     pub runner: Option<String>,
     pub mods: Vec<PathBuf>,
     pub width: u32,
@@ -294,11 +295,10 @@ pub fn spawn(options: SpawnOptions) -> Result<(Instance, Ctrl)> {
     fs::create_dir_all(dir.join("state"))?;
     fs::create_dir_all(dir.join("bin"))?;
     let stub = dir.join(if cfg!(target_os = "macos") { "bin/open" } else { "bin/xdg-open" });
-    fs::write(
+    write_executable(
         &stub,
         format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", dir.join("opened.log").display()),
     )?;
-    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))?;
 
     if !options.fresh {
         copy_dir(&live_home(), &home, &|name| {
@@ -333,6 +333,9 @@ pub fn spawn(options: SpawnOptions) -> Result<(Instance, Ctrl)> {
         env.push(("HERDR_APP_LOG".into(), filter));
     }
     env.extend(options.env);
+    if options.fixtures {
+        crate::fixtures::seed(&dir, &mut env)?;
+    }
 
     let instance = Instance {
         name: name.clone(),
@@ -377,6 +380,12 @@ pub fn spawn(options: SpawnOptions) -> Result<(Instance, Ctrl)> {
         let _ = stop(&name, Duration::from_secs(15));
     })?;
     Ok((Instance::load(&name)?, ctrl))
+}
+
+pub fn write_executable(path: &Path, script: impl AsRef<[u8]>) -> Result<()> {
+    fs::write(path, script)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    Ok(())
 }
 
 fn xvfb_path() -> Result<PathBuf> {

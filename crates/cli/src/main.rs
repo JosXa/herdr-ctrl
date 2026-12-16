@@ -1,5 +1,6 @@
 mod annotate;
 mod fail;
+mod fixtures;
 mod instance;
 mod mcp;
 mod runner;
@@ -270,6 +271,8 @@ struct SpawnArgs {
     /// Start with an empty home instead of a copy of the live config.
     #[arg(long)]
     fresh: bool,
+    #[arg(long, help = "Seed Guidance suggestions and stub OpenCode models and agents for Automations")]
+    fixtures: bool,
     /// Copy this mod folder into the instance's mods.
     #[arg(long = "mod")]
     mods: Vec<PathBuf>,
@@ -1157,6 +1160,7 @@ fn spawn(out: &Out, cli: &Cli, args: &SpawnArgs) -> Result<()> {
         name,
         bin,
         fresh: args.fresh,
+        fixtures: args.fixtures,
         runner: args.runner.clone(),
         mods: args.mods.iter().map(|m| absolute(m)).collect(),
         width: args.size.0,

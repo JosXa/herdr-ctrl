@@ -6,11 +6,11 @@ It needs a Herdr built with the ctrl server: the JosXa/herdr-app fork, or any ch
 
 ## Pick the target
 
-- **Hidden instance** for changes and tests. `herdr-ctrl spawn` gives it a private home, state and core on Xvfb (Linux) or in an invisible app (macOS). Use `--fresh` to skip copying the live config.
+- **Hidden instance**: `herdr-ctrl spawn` isolates home, state and core on Xvfb (Linux) or invisibly (macOS). `--fresh` skips the live config. Use `spawn --fixtures` for sample Guidance suggestions and offline Automations models and agents.
 - **Runner tests**: `spawn --runner HOST` connects an SSH host with a private session. Use `exec --runner -- hc ls` to run there with `HC_SESSION` set. `stop` and lease expiry kill and remove its terminals, then stop its core.
 - **Live window** (`--on live`, the default) for observing the user's Herdr: `snapshot`, `find`, `get`, `screenshot`, `status`, `ls`. Input there is refused unless the current space is your scratch space (`scratch open`) or you pass `--allow-live`. A scratch space is visible to the user, so close it when done.
 
-Every hidden instance has a lease (`--ttl`, default 30m) that each command renews; when it runs out, its supervisor tears the window, core and display down. Stop instances you are done with.
+Each command renews the lease (`--ttl`, default 30m). Stop finished instances or let the lease expire.
 
 ```sh
 herdr-ctrl spawn --build /path/to/herdr-app-checkout   # or --bin, or herdr-app on PATH
