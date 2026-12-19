@@ -1,6 +1,8 @@
 mod annotate;
 mod fail;
 mod fixtures;
+#[cfg(target_os = "linux")]
+mod hyprland;
 mod instance;
 mod mcp;
 mod runner;
@@ -71,6 +73,8 @@ enum Cmd {
         /// Keep a hidden instance's core and its terminals running.
         #[arg(long)]
         keep_core: bool,
+        #[arg(long, help = "Recover a broken live window even if the Linux binary is unchanged")]
+        recover: bool,
     },
     /// Run a command with the instance's environment, such as `exec -- hc ls`.
     Exec {
@@ -637,10 +641,10 @@ fn run(cli: Cli) -> Result<()> {
             out.done(json!({"removed": removed}), format!("removed {} stale instances", removed.len()));
             Ok(())
         }
-        Cmd::Restart { keep_core } => {
+        Cmd::Restart { keep_core, recover } => {
             let target = Target::resolve(&cli.on)?;
             let Some(mut instance) = target.instance else {
-                return restart_live(&out, &target);
+                return restart_live(&out, &target, *recover);
             };
             let mut ctrl = instance::restart(&mut instance, *keep_core)?;
             out.done(
@@ -695,6 +699,9 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Cmd::Do { command, args } => {
+            if cli.on == target::LIVE && command == "app.restart" {
+                return restart_live(&out, &Target::resolve(&cli.on)?, false);
+            }
             let mut object = serde_json::Map::new();
             for arg in args {
                 let (key, value) = arg
@@ -1077,8 +1084,22 @@ fn run(cli: Cli) -> Result<()> {
     }
 }
 
-fn restart_live(out: &Out, target: &Target) -> Result<()> {
-    let previous = target.ctrl()?.hello.pid;
+fn restart_live(out: &Out, target: &Target, _recover: bool) -> Result<()> {
+    let current = target.ctrl()?;
+    let previous = current.hello.pid;
+    #[cfg(target_os = "linux")]
+    let mut current = current;
+    #[cfg(target_os = "linux")]
+    if !_recover && hyprland::unchanged(previous)? {
+        out.done(
+            json!({"name": target::LIVE, "app_pid": previous, "previous_pid": previous, "window": current.window()?.window, "restarted": false}),
+            format!("kept live (pid {previous}): binary unchanged; mods and config reload live. Check `herdr-ctrl status`."),
+        );
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    let tile = hyprland::Tile::reserve(&mut current)?;
+    drop(current);
     if let Err(error) = target.app(json!({"do": "app.restart", "args": {}}))
         && is_kind(&error, "app")
     {
@@ -1099,8 +1120,12 @@ fn restart_live(out: &Out, target: &Target) -> Result<()> {
             && ctrl.hello.pid != previous
             && let Ok(window) = ctrl.window()
         {
+            #[cfg(target_os = "linux")]
+            if let Some(tile) = tile {
+                tile.restore(&mut ctrl)?;
+            }
             out.done(
-                json!({"name": target::LIVE, "app_pid": ctrl.hello.pid, "previous_pid": previous, "window": window.window}),
+                json!({"name": target::LIVE, "app_pid": ctrl.hello.pid, "previous_pid": previous, "window": window.window, "restarted": true}),
                 format!("restarted live (pid {previous} -> {})", ctrl.hello.pid),
             );
             return Ok(());
