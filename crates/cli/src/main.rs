@@ -1146,7 +1146,10 @@ fn restart_live(out: &Out, target: &Target, _recover: bool) -> Result<()> {
     #[cfg(target_os = "linux")]
     if !_recover && hyprland::unchanged(previous)? {
         out.done(
-            json!({"name": target::LIVE, "app_pid": previous, "previous_pid": previous, "window": current.window()?.window, "restarted": false}),
+            json!({
+                "name": target::LIVE, "app_pid": previous, "previous_pid": previous,
+                "window": current.window()?.window, "restarted": false, "reason": "binary_unchanged"
+            }),
             format!("kept live (pid {previous}): binary unchanged; mods and config reload live. Check `herdr-ctrl status`."),
         );
         return Ok(());
