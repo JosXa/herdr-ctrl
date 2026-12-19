@@ -186,6 +186,7 @@ fn handle(request: Request, cx: &mut App) -> Response {
         Request::RecordStop => record_stop(cx),
         Request::ClipboardSet { text, png } => clipboard_set(cx, text, png),
         Request::ClipboardGet { png } => clipboard_get(cx, png),
+        Request::Focus { window, active } => on_window(cx, window, move |window, cx| focus(window, cx, active)),
     };
     match result {
         Ok(ok) => Response::Ok { ok },
@@ -235,6 +236,16 @@ fn windows(cx: &mut App) -> Result<serde_json::Value, Refusal> {
         }
     }
     to_value(list)
+}
+
+fn focus(window: &mut Window, cx: &mut App, active: bool) -> Result<serde_json::Value, Refusal> {
+    window.driver_set_active(active, cx);
+    settle(window, cx);
+    let now = window.is_window_active();
+    if now != active {
+        return Err(Refusal(ErrorKind::Failed, format!("the window is still {}", if now { "active" } else { "inactive" })));
+    }
+    Ok(serde_json::json!({ "active": now }))
 }
 
 fn rect(bounds: gpui::Bounds<Pixels>) -> Rect {

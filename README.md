@@ -27,7 +27,7 @@ $ herdr-ctrl stop h1
 | [`crates/cli`](crates/cli) | `herdr-ctrl`: the client, selectors, snapshots, and the hidden-instance supervisor. No GPUI dependency. |
 | [`crates/app`](crates/app) | `herdr-ctrl-app`: the server inside Herdr. Serves `$HERDR_APP_HOME/herdr-ctrl.sock`, one JSON line per request. |
 | [`crates/protocol`](crates/protocol) | The wire types both sides share. |
-| [`patches/gpui-pre-0.3.8-driver.patch`](patches/gpui-pre-0.3.8-driver.patch) | Records every painted element (bounds, id, source, key context, handlers, text) and adds text-input and file-panel hooks to GPUI. |
+| [`patches/gpui-pre-0.3.8-driver.patch`](patches/gpui-pre-0.3.8-driver.patch) | Records every painted element (bounds, id, source, key context, handlers, text) and adds text-input, file-panel and window-focus hooks to GPUI. |
 
 ## Adding it to a Herdr build
 

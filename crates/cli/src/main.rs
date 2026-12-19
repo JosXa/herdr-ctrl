@@ -218,6 +218,8 @@ enum Cmd {
         #[command(subcommand)]
         action: ClipboardCmd,
     },
+    /// Make a hidden instance's window lose (off) or regain (on) focus, as switching windows would.
+    Focus { state: FocusState },
     /// Wait for idle (the default), an element, or text.
     Wait {
         selector: Option<String>,
@@ -380,6 +382,12 @@ enum ButtonArg {
     Middle,
     Back,
     Forward,
+}
+
+#[derive(Clone, Copy, PartialEq, clap::ValueEnum)]
+enum FocusState {
+    On,
+    Off,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -1039,6 +1047,18 @@ fn run(cli: Cli) -> Result<()> {
                 Ok(())
             }
         },
+        Cmd::Focus { state } => {
+            let mut session = Session::open(&cli)?;
+            if session.target.instance.is_none() {
+                return Err(Fail::new("unsupported", "focus only switches a hidden instance's window")
+                    .hint("spawn one with `herdr-ctrl spawn`")
+                    .into());
+            }
+            let active = *state == FocusState::On;
+            let reply: Value = session.ctrl.call(&Request::Focus { window: session.window, active })?;
+            out.done(reply, if active { "window active" } else { "window inactive" });
+            Ok(())
+        }
         Cmd::Wait {
             selector,
             text,
@@ -1090,7 +1110,7 @@ fn run(cli: Cli) -> Result<()> {
                     "status", "ls", "do", "commands", "read", "send",
                     "snapshot", "find", "get", "screenshot",
                     "click", "hover", "drag", "drop", "scroll", "type", "fill", "press", "input",
-                    "pick", "picks", "clipboard", "wait", "expect", "record", "scratch", "mod", "mcp"
+                    "pick", "picks", "clipboard", "focus", "wait", "expect", "record", "scratch", "mod", "mcp"
                 ],
                 "xtest": ["click", "drag", "press"],
                 "selectors": ["@eN", "#id", "id=", "text=", "ctx=", "src=", "<role> \"name\"", "nth=N", "plain text", "a >> b"],
@@ -1103,6 +1123,7 @@ fn run(cli: Cli) -> Result<()> {
                     "mod source, spec, console and eval": "use `herdr-ctrl logs`, `mod check` and `status` errors",
                     "mod= and pane= selectors": "the tree does not say which mod or pane built an element; use ctx=, #id or text",
                     "live window logs": "hidden instances only",
+                    "focus on the live window": "hidden instances only; the live window follows the desktop's focus",
                     "restarting the live core": "`restart` on the live window keeps its core and terminals"
                 }
             }));

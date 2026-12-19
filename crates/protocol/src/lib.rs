@@ -49,6 +49,12 @@ pub enum Request {
         #[serde(default)]
         png: Option<String>,
     },
+    /// Mark the window active or inactive as a platform focus change would; replies with
+    /// the resulting `active` state.
+    Focus {
+        window: u64,
+        active: bool,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

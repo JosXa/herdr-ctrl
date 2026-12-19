@@ -280,7 +280,7 @@ index 2f5af7e..91d2389 100644
              origin,
              &self.layout.unwrapped_layout,
 diff --git a/src/window.rs b/src/window.rs
-index 0dcdd2e..c3b32e3 100644
+index 0dcdd2e..87a2655 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -64,8 +64,11 @@ use std::{
@@ -348,7 +348,29 @@ index 0dcdd2e..c3b32e3 100644
  }
  
  #[derive(Clone, Debug, Default)]
-@@ -2141,6 +2155,9 @@ impl Window {
+@@ -1944,20 +1958,7 @@ impl Window {
+             let mut cx = cx.to_async();
+             move |active| {
+                 handle
+-                    .update(&mut cx, |_, window, cx| {
+-                        window.active.set(active);
+-                        window.modifiers = window.platform_window.modifiers();
+-                        window.capslock = window.platform_window.capslock();
+-                        window
+-                            .activation_observers
+-                            .clone()
+-                            .retain(&(), |callback| callback(window, cx));
+-
+-                        window.bounds_changed(cx);
+-                        window.refresh();
+-
+-                        SystemWindowTabController::update_last_active(cx, window.handle.id);
+-                    })
++                    .update(&mut cx, |_, window, cx| window.driver_set_active(active, cx))
+                     .log_err();
+             }
+         }));
+@@ -2141,6 +2142,9 @@ impl Window {
              client_inset: None,
              image_cache_stack: Vec::new(),
              captured_hitbox: None,
@@ -358,7 +380,7 @@ index 0dcdd2e..c3b32e3 100644
              #[cfg(any(feature = "inspector", debug_assertions))]
              inspector: None,
              #[cfg(feature = "profiler")]
-@@ -3881,6 +3898,147 @@ impl Window {
+@@ -3881,6 +3885,163 @@ impl Window {
          sorted_indices
      }
  
@@ -410,6 +432,22 @@ index 0dcdd2e..c3b32e3 100644
 +    /// The focus handles that registered a text input handler in the last frame.
 +    pub fn driver_text_inputs(&self) -> &[FocusId] {
 +        &self.rendered_frame.driver_text_inputs
++    }
++
++    /// Marks the window active or inactive and notifies activation observers, as the platform
++    /// does when the window gains or loses focus, without asking the platform to move focus.
++    pub fn driver_set_active(&mut self, active: bool, cx: &mut App) {
++        self.active.set(active);
++        self.modifiers = self.platform_window.modifiers();
++        self.capslock = self.platform_window.capslock();
++        self.activation_observers
++            .clone()
++            .retain(&(), |callback| callback(self, cx));
++
++        self.bounds_changed(cx);
++        self.refresh();
++
++        SystemWindowTabController::update_last_active(cx, self.handle.id);
 +    }
 +
 +    pub(crate) fn driver_push_node(
@@ -506,7 +544,7 @@ index 0dcdd2e..c3b32e3 100644
      pub(crate) fn prepaint_index(&self) -> PrepaintStateIndex {
          PrepaintStateIndex {
              hitboxes_index: self.next_frame.hitboxes.len(),
-@@ -3889,10 +4047,20 @@ impl Window {
+@@ -3889,10 +4050,20 @@ impl Window {
              dispatch_tree_index: self.next_frame.dispatch_tree.len(),
              accessed_element_states_index: self.next_frame.accessed_element_states.len(),
              line_layout_index: self.text_system.layout_index(),
@@ -527,7 +565,7 @@ index 0dcdd2e..c3b32e3 100644
          self.next_frame.hitboxes.extend(
              self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                  .iter()
-@@ -3953,11 +4121,16 @@ impl Window {
+@@ -3953,11 +4124,16 @@ impl Window {
              cursor_styles_index: self.next_frame.cursor_styles.len(),
              accessed_element_states_index: self.next_frame.accessed_element_states.len(),
              tab_handle_index: self.next_frame.tab_stops.paint_index(),
@@ -544,7 +582,7 @@ index 0dcdd2e..c3b32e3 100644
          // Cached elements still exist in the frame even when their paint methods don't run.
          #[cfg(any(test, feature = "test-support"))]
          for (selector, bounds) in &self.rendered_frame.debug_bounds_records
-@@ -5323,6 +5496,10 @@ impl Window {
+@@ -5323,6 +5499,10 @@ impl Window {
      ) {
          self.invalidator.debug_assert_paint();
  

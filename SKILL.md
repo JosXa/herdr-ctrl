@@ -49,6 +49,7 @@ Actions refuse instead of guessing: `ambiguous` lists the candidates, `covered` 
 - `input steps.json` replays raw events (`mouse_move`, `mouse_down`, `mouse_up`, `key_down`, `key_up`, `modifiers`, `scroll`, `text`, `file_drop`, `{"type":"wait","ms":100}`) and releases held keys and buttons when a step fails.
 - `pick /some/folder` answers the next native file panel; `pick` alone cancels it; `picks` shows what the app asked for.
 - `clipboard set --text T | --image a.png`, `clipboard get [--image out.png]`.
+- `focus off` / `focus on` makes a hidden instance's window lose or regain focus, as switching to another app and back would, to test blur and refocus behavior. Hidden instances only, on Linux and macOS. It fails unless `is_window_active()` reports the requested state; `wait` afterwards to let the window redraw.
 - `record start` / `record stop -o out.mp4` (ffmpeg).
 
 ## Mods
