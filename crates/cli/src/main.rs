@@ -9,6 +9,7 @@ mod runner;
 mod select;
 mod snapshot;
 mod target;
+mod xtest;
 
 use crate::fail::{Fail, fail};
 use crate::instance::{Instance, SpawnOptions, state_root};
@@ -27,6 +28,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 const SKILL: &str = include_str!("../../../SKILL.md");
+const XTEST_HELP: &str = "Send real X input through XTest on a hidden instance's Xvfb display, at the window's scale";
 
 #[derive(Parser)]
 #[command(
@@ -140,6 +142,8 @@ enum Cmd {
         /// Where inside the element, as fractions of its size: 0.1,0.5.
         #[arg(long, value_parser = parse_fraction)]
         at: Option<(f32, f32)>,
+        #[arg(long, help = XTEST_HELP)]
+        xtest: bool,
     },
     /// Move the pointer over an element or a point.
     Hover {
@@ -161,6 +165,8 @@ enum Cmd {
         from_at: Option<(f32, f32)>,
         #[arg(long, value_parser = parse_fraction)]
         to_at: Option<(f32, f32)>,
+        #[arg(long, help = XTEST_HELP)]
+        xtest: bool,
     },
     /// Drop files on an element, as if dragged from a file manager.
     Drop {
@@ -197,6 +203,8 @@ enum Cmd {
     Press {
         #[arg(required = true)]
         keys: Vec<String>,
+        #[arg(long, help = XTEST_HELP)]
+        xtest: bool,
     },
     /// Send raw input events from a JSON file (or - for stdin); held keys and buttons are released on failure.
     Input { file: String },
@@ -282,8 +290,12 @@ struct SpawnArgs {
     mods: Vec<PathBuf>,
     #[arg(long, value_name = "HOST", help = "Connect an SSH runner with a private hc session; stop and TTL clean up its terminals and core")]
     runner: Option<String>,
+    /// Window size in logical pixels; with --scale the Xvfb screen grows to fit.
     #[arg(long, default_value = "1400x900", value_parser = parse_size)]
     size: (u32, u32),
+    /// Display scale on Linux, such as 1.3333 or 2 (GPUI_X11_SCALE_FACTOR).
+    #[arg(long, value_parser = parse_scale)]
+    scale: Option<f32>,
     /// Tear down after this long without a command: 90s, 30m, 2h, or 0 for never.
     #[arg(long, default_value = "30m")]
     ttl: String,
@@ -392,6 +404,10 @@ fn parse_size(text: &str) -> Result<(u32, u32), String> {
     Ok((w.parse().map_err(|_| "bad width")?, h.parse().map_err(|_| "bad height")?))
 }
 
+fn parse_scale(text: &str) -> Result<f32, String> {
+    text.parse::<f32>().ok().filter(|scale| scale.is_finite() && *scale > 0.).ok_or_else(|| "use a positive number such as 1.3333".into())
+}
+
 fn parse_env(text: &str) -> Result<(String, String), String> {
     let (k, v) = text.split_once('=').ok_or("use KEY=VALUE")?;
     Ok((k.into(), v.into()))
@@ -482,6 +498,20 @@ impl Session {
             events,
         })?;
         Ok(serde_json::from_value(reply["handled"].clone()).unwrap_or_default())
+    }
+
+    fn deliver(&mut self, events: Vec<InputEvent>, xtest: bool) -> Result<Option<Vec<bool>>> {
+        if !xtest {
+            return self.send(events).map(Some);
+        }
+        let display = self.target.instance.as_ref().and_then(|instance| instance.display.clone()).ok_or_else(|| {
+            anyhow::Error::from(
+                Fail::new("unsupported", "--xtest needs a hidden instance on its own Xvfb display").hint("spawn one with `herdr-ctrl spawn` on Linux"),
+            )
+        })?;
+        let scale = self.ctrl.window()?.scale;
+        xtest::replay(&display, scale, &events)?;
+        Ok(None)
     }
 
     fn point(&mut self, target: &str, at: Option<(f32, f32)>) -> Result<((f32, f32), String)> {
@@ -801,10 +831,11 @@ fn run(cli: Cli) -> Result<()> {
             double,
             with,
             at,
+            xtest,
         } => {
             let mut session = input_session(&cli)?;
             let ((x, y), what) = session.point(target, *at)?;
-            let handled = session.send(click_events(x, y, (*button).into(), *double, modifiers(with)?))?;
+            let handled = session.deliver(click_events(x, y, (*button).into(), *double, modifiers(with)?), *xtest)?;
             out.done(json!({"clicked": what, "x": x, "y": y, "handled": handled}), format!("clicked {what}"));
             Ok(())
         }
@@ -828,6 +859,7 @@ fn run(cli: Cli) -> Result<()> {
             steps,
             from_at,
             to_at,
+            xtest,
         } => {
             let mut session = input_session(&cli)?;
             let ((x0, y0), from_what) = session.point(from, *from_at)?;
@@ -877,7 +909,7 @@ fn run(cli: Cli) -> Result<()> {
                 click_count: 1,
                 modifiers,
             });
-            session.send(events)?;
+            session.deliver(events, *xtest)?;
             out.done(
                 json!({"from": from_what, "to": to_what}),
                 format!("dragged {from_what} to {to_what}"),
@@ -963,10 +995,10 @@ fn run(cli: Cli) -> Result<()> {
             out.done(json!({"filled": what, "text": text}), format!("filled {what}"));
             Ok(())
         }
-        Cmd::Press { keys } => {
+        Cmd::Press { keys, xtest } => {
             let mut session = input_session(&cli)?;
             let events: Vec<InputEvent> = keys.iter().map(|k| InputEvent::Key { keystroke: keystroke(k) }).collect();
-            let handled = session.send(events)?;
+            let handled = session.deliver(events, *xtest)?;
             out.done(json!({"pressed": keys, "handled": handled}), format!("pressed {}", keys.join(" ")));
             Ok(())
         }
@@ -1060,6 +1092,7 @@ fn run(cli: Cli) -> Result<()> {
                     "click", "hover", "drag", "drop", "scroll", "type", "fill", "press", "input",
                     "pick", "picks", "clipboard", "wait", "expect", "record", "scratch", "mod", "mcp"
                 ],
+                "xtest": ["click", "drag", "press"],
                 "selectors": ["@eN", "#id", "id=", "text=", "ctx=", "src=", "<role> \"name\"", "nth=N", "plain text", "a >> b"],
                 "unsupported": {
                     "computed styles and event handlers": "the frame record holds bounds, ids, roles, text and handler kinds only",
@@ -1190,6 +1223,7 @@ fn spawn(out: &Out, cli: &Cli, args: &SpawnArgs) -> Result<()> {
         mods: args.mods.iter().map(|m| absolute(m)).collect(),
         width: args.size.0,
         height: args.size.1,
+        scale: args.scale,
         ttl_secs: instance::parse_duration(&args.ttl)?,
         env: args.env.clone(),
         log: args.log.clone(),
@@ -1207,11 +1241,12 @@ fn spawn(out: &Out, cli: &Cli, args: &SpawnArgs) -> Result<()> {
             "runner": instance.runner,
         }),
         format!(
-            "spawned {} on {} ({}x{}){}; drive it with --on {} or HERDR_CTRL_ON={}",
+            "spawned {} on {} ({}x{} at scale {}){}; drive it with --on {} or HERDR_CTRL_ON={}",
             instance.name,
             instance.display.as_deref().unwrap_or("a concealed window"),
             window.width,
             window.height,
+            window.scale,
             instance.runner.as_ref().map(|r| format!("; runner {} (HC_SESSION={})", r.host, r.session)).unwrap_or_default(),
             instance.name,
             instance.name

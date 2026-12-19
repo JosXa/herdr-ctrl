@@ -6,7 +6,7 @@ It needs a Herdr built with the ctrl server: the JosXa/herdr-app fork, or any ch
 
 ## Pick the target
 
-- **Hidden instance**: `herdr-ctrl spawn` isolates home, state and core on Xvfb (Linux) or invisibly (macOS). `--fresh` skips the live config. Use `spawn --fixtures` for sample Guidance suggestions and offline Automations models and agents.
+- **Hidden instance**: `herdr-ctrl spawn` isolates home, state and core on Xvfb (Linux) or invisibly (macOS). `--fresh` skips the live config, which also drops the shared mod library that mods such as media-viewer import. Use `spawn --fixtures` for sample Guidance suggestions and offline Automations models and agents. On Linux, `spawn --scale 1.3333` renders at a display scale (`GPUI_X11_SCALE_FACTOR`) and grows the Xvfb screen to fit, so `--size` stays in logical pixels.
 - **Runner tests**: `spawn --runner HOST` connects an SSH host with a private session. Use `exec --runner -- hc ls` to run there with `HC_SESSION` set. `stop` and lease expiry kill and remove its terminals, then stop its core.
 - **Live window** (`--on live`, the default) for observing the user's Herdr: `snapshot`, `find`, `get`, `screenshot`, `status`, `ls`. Input there is refused unless the current space is your scratch space (`scratch open`) or you pass `--allow-live`. A scratch space is visible to the user, so close it when done.
 
@@ -44,6 +44,7 @@ Actions refuse instead of guessing: `ambiguous` lists the candidates, `covered` 
 ## More input
 
 - `click --button right|middle|back|forward`, `--double`, `--with ctrl,shift`, `--at 0.1,0.5` (fractions of the element's box), or `click 300,200` for a point.
+- `click`, `drag` and `press` take `--xtest` on a hidden Linux instance: the input then goes through the X server as a real pointer and keyboard would send it, at the window's scale, and `handled` is null. Use it when a bug may sit in GPUI's platform input path, such as a scale or offset error, or in a mod that reads modifiers during a drag: `drag 300,200 900,600 --with ctrl --xtest`.
 - `type --keys` sends each character as a keystroke instead of inserting text.
 - `input steps.json` replays raw events (`mouse_move`, `mouse_down`, `mouse_up`, `key_down`, `key_up`, `modifiers`, `scroll`, `text`, `file_drop`, `{"type":"wait","ms":100}`) and releases held keys and buttons when a step fails.
 - `pick /some/folder` answers the next native file panel; `pick` alone cancels it; `picks` shows what the app asked for.

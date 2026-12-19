@@ -1,6 +1,6 @@
 # herdr-ctrl
 
-Agent control for [Herdr](https://github.com/herdrdev/herdr-app), built like browser automation: read the window's element tree, act on elements by ref or selector, and let the app dispatch the input in-process. It drives your running Herdr without taking the pointer or focus, and it runs hidden Herdr instances (on their own Xvfb displays on Linux, concealed on macOS) so tests stop opening windows on your desktop.
+Agent control for [Herdr](https://github.com/herdrdev/herdr-app), built like browser automation: read the window's element tree, act on elements by ref or selector, and let the app dispatch the input in-process. It drives your running Herdr without taking the pointer or focus, and it runs hidden Herdr instances (on their own Xvfb displays on Linux, concealed on macOS) so tests stop opening windows on your desktop. On Linux, a hidden instance can also render at any display scale (`spawn --scale`) and take real X input through XTest (`click`, `drag` and `press` with `--xtest`).
 
 ```console
 $ herdr-ctrl spawn --build ~/src/herdr-app

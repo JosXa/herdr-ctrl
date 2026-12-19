@@ -32,6 +32,8 @@ pub struct Instance {
     pub bin: PathBuf,
     pub width: u32,
     pub height: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f32>,
     pub ttl_secs: Option<u64>,
     pub created: u64,
     pub state: String,
@@ -61,6 +63,7 @@ pub struct SpawnOptions {
     pub mods: Vec<PathBuf>,
     pub width: u32,
     pub height: u32,
+    pub scale: Option<f32>,
     pub ttl_secs: Option<u64>,
     pub env: Vec<(String, String)>,
     pub log: Option<String>,
@@ -130,6 +133,11 @@ impl Instance {
 
     pub fn home(&self) -> PathBuf {
         self.dir.join("home")
+    }
+
+    fn screen_size(&self) -> (u32, u32) {
+        let scale = self.scale.unwrap_or(1.);
+        ((self.width as f32 * scale).ceil() as u32, (self.height as f32 * scale).ceil() as u32)
     }
 
     pub fn log_path(&self) -> PathBuf {
@@ -285,6 +293,9 @@ pub fn spawn(options: SpawnOptions) -> Result<(Instance, Ctrl)> {
     if runner.is_some() && options.env.iter().any(|(k, _)| k == "HC_SESSION" || k == "XDG_STATE_HOME") {
         return Err(fail("usage", "--runner requires the instance's own HC_SESSION and XDG_STATE_HOME"));
     }
+    if options.scale.is_some() && cfg!(target_os = "macos") {
+        return Err(fail("usage", "--scale needs Linux: a concealed macOS instance uses its display's scale"));
+    }
     let local_session = if cfg!(target_os = "linux") { private_session()? } else { "ctrl".into() };
     gc();
     let xvfb = if cfg!(target_os = "macos") { None } else { Some(xvfb_path()?) };
@@ -332,6 +343,9 @@ pub fn spawn(options: SpawnOptions) -> Result<(Instance, Ctrl)> {
     if let Some(filter) = options.log {
         env.push(("HERDR_APP_LOG".into(), filter));
     }
+    if let Some(scale) = options.scale {
+        env.push(("GPUI_X11_SCALE_FACTOR".into(), scale.to_string()));
+    }
     env.extend(options.env);
     if options.fixtures {
         crate::fixtures::seed(&dir, &mut env)?;
@@ -343,6 +357,7 @@ pub fn spawn(options: SpawnOptions) -> Result<(Instance, Ctrl)> {
         bin: options.bin,
         width: options.width,
         height: options.height,
+        scale: options.scale,
         ttl_secs: options.ttl_secs,
         created: now(),
         state: "starting".into(),
@@ -460,13 +475,14 @@ fn start(instance: &mut Instance) -> Result<()> {
         return instance.save();
     }
     let xvfb = xvfb_path()?;
+    let (screen_width, screen_height) = instance.screen_size();
     let mut last_error = None;
     for _ in 0..5 {
         let display = free_display().context("no free X display between :90 and :399")?;
         let log = fs::File::create(instance.dir.join("xvfb.log"))?;
         let mut child = Command::new(&xvfb)
             .arg(format!(":{display}"))
-            .args(["-screen", "0", &format!("{}x{}x24", instance.width, instance.height)])
+            .args(["-screen", "0", &format!("{screen_width}x{screen_height}x24")])
             .args(["-nolisten", "tcp"])
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
